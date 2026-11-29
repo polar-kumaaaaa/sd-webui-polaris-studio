@@ -854,8 +854,9 @@
     }
 
     function makeScene(scene) {
-        const grip = el("span", {class: "ps-grip", draggable: "true", title: "ドラッグでシーンを並べ替え", text: "⠿"});
+        const grip = el("span", {class: "ps-grip", draggable: "true", title: "ドラッグでシーンを並べ替え / ダブルクリックですべて折りたたむ", text: "⠿"});
         grip.addEventListener("dragstart", (e) => startDrag(e, {kind: "scene", scene}, row));
+        grip.addEventListener("dblclick", () => foldAllScenes(scene));
         const name = el("input", {type: "text", class: "ps-scene-input", title: "シーンの名前"});
         name.value = scene.name;
         name.addEventListener("change", async () => {
@@ -920,19 +921,38 @@
         if (foldedScenes.has(scene.id)) {
             foldedScenes.delete(scene.id);
         } else {
-            foldedScenes.add(scene.id);
-            // 折りたたむシーンのサムネイル一覧が開いていたら閉じる
-            if (galleryCut && scene.cuts.includes(galleryCut) && isOpen(".ps-gallery-view")) {
-                q(".ps-gallery-view").classList.add("ps-off");
-                galleryCut = null;
-            }
+            foldScene(scene);
         }
+        saveFoldedScenes();
+        renderScenes();
+    }
+
+    // すべてのシーンを折りたたむ（並べ替えやすくするため）。つまみを押したシーンは画面上の同じ高さに残す
+    function foldAllScenes(keep) {
+        const box = q(".ps-scenes");
+        const topOf = () => q(`.ps-scene[data-scene="${keep.id}"]`).getBoundingClientRect().top;
+        const before = topOf();
+        project.scenes.forEach(foldScene);
+        saveFoldedScenes();
+        renderScenes();
+        box.scrollTop += topOf() - before;
+    }
+
+    function foldScene(scene) {
+        foldedScenes.add(scene.id);
+        // 折りたたむシーンのサムネイル一覧が開いていたら閉じる
+        if (galleryCut && scene.cuts.includes(galleryCut) && isOpen(".ps-gallery-view")) {
+            q(".ps-gallery-view").classList.add("ps-off");
+            galleryCut = null;
+        }
+    }
+
+    function saveFoldedScenes() {
         try {
             localStorage.setItem(foldedKey(), JSON.stringify([...foldedScenes]));
         } catch (e) {
             // 覚えておけなくても、折りたたみそのものはできる
         }
-        renderScenes();
     }
 
     // キー画像の部分は、クリックでサムネイル一覧、ドラッグでカット案の並べ替えに使う
