@@ -390,7 +390,8 @@
                     </label>
                 </div>
                 <div class="ps-ed-commands">
-                    <label class="mtm-fs-param" title="ポーズの ControlNet に真っ黒な絵を入れて、線を細く、網点を細かくします（絵によって効き方が変わり、同じ Seed でも構図が変わります）。「生成」・キュー・再生成に使います。名前に openpose を含む ControlNet のモデルが必要です"><input type="checkbox" class="mtm-fs-fine">線を細く（ControlNet）</label>
+                    <button type="button" class="mtm-btn ps-ed-state ps-ed-state-on mtm-fs-pose-state ps-off" title="このカット案では、「生成」とキューにポーズを使います。クリックでポーズの画面を開きます"></button>
+                    <label class="ps-ed-state mtm-fs-fine-state" title="ポーズの ControlNet に真っ黒な絵を入れて、線を細く、網点を細かくします（絵によって効き方が変わり、同じ Seed でも構図が変わります）。「生成」・キュー・再生成に使います。名前に openpose を含む ControlNet のモデルが必要です"><input type="checkbox" class="mtm-fs-fine"><span class="mtm-fs-fine-label"></span></label>
                     <label class="mtm-fs-param mtm-fs-fine-param" title="効かせる強さ（0〜2）。初期値 1。構図が変わりすぎるときや、指などが崩れるときは 0.5 くらいに下げてみてください（効き目は弱くなります）">重み<input type="number" class="mtm-fs-fine-weight" min="0" max="2" step="0.05"></label>
                     <label class="mtm-fs-param mtm-fs-fine-param" title="生成のどの段階まで効かせるか（0〜1）。初期値 0.7。1 に近いほど、色むらや背景のむらが出やすくなります">終了<input type="number" class="mtm-fs-fine-end" min="0" max="1" step="0.05"></label>
                     <span class="ps-ed-note mtm-fs-fine-note ps-off">ポーズを使うので、「線を細く」は使いません</span>
@@ -484,6 +485,7 @@
         // キュー管理はカット案の内容を使わないので、保存の確認なしで開く
         fq(".mtm-fs-queues").addEventListener("click", (e) => editor.onQueues(e.currentTarget));
         fq(".mtm-fs-pose").addEventListener("click", () => openPose());
+        fq(".mtm-fs-pose-state").addEventListener("click", () => openPose());
         for (const sel of [".mtm-fs-fine", ".mtm-fs-fine-weight", ".mtm-fs-fine-end"]) {
             fq(sel).addEventListener("input", () => {
                 renderFineLine();
@@ -786,6 +788,10 @@
         const on = has && fsPoseControl.use;
         btn.textContent = on ? "ポーズ（使う）" : has ? "ポーズ（使わない）" : "ポーズ";
         btn.classList.toggle("mtm-active", on);
+        // 保存・生成と同じ行にも、ポーズを使うことを出す
+        const state = fq(".mtm-fs-pose-state");
+        state.classList.toggle("ps-off", !on);
+        state.textContent = on && fsPoseControl.depth.use ? "ポーズ使用中（＋深度）" : "ポーズ使用中";
         renderFineLine();
     }
 
@@ -804,6 +810,8 @@
     function renderFineLine() {
         const use = fq(".mtm-fs-fine").checked;
         const pose = !!(fsPose && fsPose.people && fsPose.people.length && fsPoseControl.use);
+        fq(".mtm-fs-fine-label").textContent = `線を細く（ControlNet）：${!use ? "オフ" : pose ? "ポーズ優先" : "オン"}`;
+        fq(".mtm-fs-fine-state").classList.toggle("ps-ed-state-on", use && !pose);
         fs.querySelectorAll(".mtm-fs-fine-param").forEach((x) => x.classList.toggle("ps-off", !use || pose));
         fq(".mtm-fs-fine-note").classList.toggle("ps-off", !use || !pose);
     }

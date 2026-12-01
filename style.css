@@ -1428,6 +1428,32 @@ body.mtm-fs-open {
     background: var(--background-fill-secondary);
 }
 
+/* 生成に使う設定（ポーズ・線を細く）のオン・オフ。保存・生成と同じ行に出す */
+#mtm-fs .ps-ed-state {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid var(--border-color-primary);
+    border-radius: 8px;
+    background: var(--background-fill-primary);
+    color: var(--body-text-color);
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+#mtm-fs .ps-ed-state.ps-ed-state-on {
+    border-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 15%, var(--background-fill-primary));
+    font-weight: 600;
+}
+
+#mtm-fs .ps-ed-state.ps-off {
+    display: none;
+}
+
 .ps-diff-list {
     display: flex;
     flex-direction: column;
@@ -1840,6 +1866,7 @@ body.mtm-fs-open {
 }
 
 .ps-info-value {
+    white-space: pre-line;
     font-family: var(--font-mono), monospace;
     word-break: break-all;
 }

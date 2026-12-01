@@ -2810,9 +2810,24 @@
         await done;
     }
 
+    // 画像の生成情報（全文）から、使った ControlNet を 1 ユニット 1 行にする。プロンプトの中の文字は見ない
+    function controlNetText(info) {
+        const text = String(info || "");
+        if (!text.trim()) return "";
+        const params = text.slice(text.lastIndexOf("\nSteps: ") + 1);
+        const units = [...params.matchAll(/ControlNet (\d+): "([^"]*)"/g)].map(([, unit, body]) => {
+            const value = (key) => (body.match(new RegExp(`(?:^|, )${key}: ([^,]*)`)) || [])[1] || "—";
+            const module = value("Module");
+            return `ユニット ${Number(unit) + 1}：${value("Model")}${/^(none|—)$/i.test(module) ? "" : `（${module}）`}`
+                + ` / 重み ${value("Weight")} / 開始 ${value("Guidance Start")} / 終了 ${value("Guidance End")}`;
+        });
+        return units.join("\n") || "なし";
+    }
+
     function renderImageInfo(image) {
         const rows = [
             ["カット案", viewCut.title], ["識別子", viewCut.id], ["ファイル", image.name],
+            ["ControlNet", controlNetText(image.info)],
             ["プロンプト", image.prompt], ["ネガティブ", image.negative], ["Steps", image.steps],
             ["Sampler", image.sampler], ["Seed", image.seed], ["サイズ", image.size], ["モデル", image.model],
         ];
