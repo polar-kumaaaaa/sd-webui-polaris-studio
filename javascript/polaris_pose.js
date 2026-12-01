@@ -455,6 +455,29 @@
         return out;
     }
 
+    // 「線を細く」の設定（並びは Python 側で保存するときと同じにする）
+    const DEFAULT_FINE = {use: false, weight: 1, end: 0.7};
+    const withFineDefaults = (f) => ({...DEFAULT_FINE, ...(f || {})});
+
+    // 「線を細く」を生成に渡す形。ポーズの代わりに真っ黒な絵を入れる（job は {weight, end, unit, model}）。
+    // 一色なので、絵の大きさが生成する画像と違っていてもよい
+    async function finePayload(job) {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 512;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        return {
+            image: canvas.toDataURL("image/png"),
+            unit: job.unit || 0,
+            model: await resolveModel(job.model),
+            weight: job.weight,
+            start: 0,
+            end: job.end,
+            mode: "BALANCED",
+        };
+    }
+
     // 画像の Blob から DWPose（dw_openpose_full）でポーズを取り出す。座標は 0〜1、キャンバスは元の画像の大きさ（Python 側で決める）
     async function detect(blob) {
         const res = await fetch("polaris-studio/pose/detect", {method: "POST", body: blob});
@@ -1879,5 +1902,5 @@
         e.stopPropagation();
     }
 
-    window.PolarisPose = {open, close, isOpen, renderDataUrl, jobPayload, DEFAULT_CONTROL, withDefaults};
+    window.PolarisPose = {open, close, isOpen, renderDataUrl, jobPayload, finePayload, DEFAULT_CONTROL, withDefaults, withFineDefaults};
 })();

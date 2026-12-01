@@ -390,6 +390,10 @@
                     </label>
                 </div>
                 <div class="ps-ed-commands">
+                    <label class="mtm-fs-param" title="ポーズの ControlNet に真っ黒な絵を入れて、線を細く、網点を細かくします（絵によって効き方が変わり、同じ Seed でも構図が変わります）。「生成」・キュー・再生成に使います。名前に openpose を含む ControlNet のモデルが必要です"><input type="checkbox" class="mtm-fs-fine">線を細く（ControlNet）</label>
+                    <label class="mtm-fs-param mtm-fs-fine-param" title="効かせる強さ（0〜2）。初期値 1。構図が変わりすぎるときや、指などが崩れるときは 0.5 くらいに下げてみてください（効き目は弱くなります）">重み<input type="number" class="mtm-fs-fine-weight" min="0" max="2" step="0.05"></label>
+                    <label class="mtm-fs-param mtm-fs-fine-param" title="生成のどの段階まで効かせるか（0〜1）。初期値 0.7。1 に近いほど、色むらや背景のむらが出やすくなります">終了<input type="number" class="mtm-fs-fine-end" min="0" max="1" step="0.05"></label>
+                    <span class="ps-ed-note mtm-fs-fine-note ps-off">ポーズを使うので、「線を細く」は使いません</span>
                     <span class="mtm-fs-dirty mtm-hidden">未保存の変更があります</span>
                     <span class="mtm-fs-saved mtm-hidden">保存しました</span>
                     <span class="mtm-fs-spacer"></span>
@@ -480,6 +484,12 @@
         // キュー管理はカット案の内容を使わないので、保存の確認なしで開く
         fq(".mtm-fs-queues").addEventListener("click", (e) => editor.onQueues(e.currentTarget));
         fq(".mtm-fs-pose").addEventListener("click", () => openPose());
+        for (const sel of [".mtm-fs-fine", ".mtm-fs-fine-weight", ".mtm-fs-fine-end"]) {
+            fq(sel).addEventListener("input", () => {
+                renderFineLine();
+                updateDirty();
+            });
+        }
         fq(".mtm-fs-dict").addEventListener("click", () => (dictHome ? closeDict() : openDict()));
         fq(".ps-ed-dict-close").addEventListener("click", closeDict);
         // 大辞典の「挿入」は、WebUI の prompt 欄ではなく編集画面のプロンプト欄に入れる（大辞典の処理より先に受け取って止める）
@@ -761,6 +771,10 @@
         fq(".mtm-fs-var").value = cut.subseedStrength;
         fsPose = cut.pose ? JSON.parse(JSON.stringify(cut.pose)) : null;
         fsPoseControl = window.PolarisPose.withDefaults(cut.poseControl);
+        const fine = window.PolarisPose.withFineDefaults(cut.fineLine);
+        fq(".mtm-fs-fine").checked = fine.use;
+        fq(".mtm-fs-fine-weight").value = fine.weight;
+        fq(".mtm-fs-fine-end").value = fine.end;
         renderPoseButton();
     }
 
@@ -772,6 +786,30 @@
         const on = has && fsPoseControl.use;
         btn.textContent = on ? "ポーズ（使う）" : has ? "ポーズ（使わない）" : "ポーズ";
         btn.classList.toggle("mtm-active", on);
+        renderFineLine();
+    }
+
+    // ---------- 線を細く（ポーズの ControlNet に真っ黒な絵を入れる） ----------
+
+    function readFineLine() {
+        const num = (sel, max, fallback) => {
+            const v = Number(fq(sel).value);
+            return fq(sel).value.trim() === "" || !Number.isFinite(v) ? fallback : Math.round(Math.min(Math.max(v, 0), max) * 1000) / 1000;
+        };
+        const base = window.PolarisPose.withFineDefaults();
+        return {use: fq(".mtm-fs-fine").checked, weight: num(".mtm-fs-fine-weight", 2, base.weight), end: num(".mtm-fs-fine-end", 1, base.end)};
+    }
+
+    // 重みと終了は、オンのときだけ出す。ポーズを使うときはポーズを優先することを知らせる
+    function renderFineLine() {
+        const use = fq(".mtm-fs-fine").checked;
+        const pose = !!(fsPose && fsPose.people && fsPose.people.length && fsPoseControl.use);
+        fs.querySelectorAll(".mtm-fs-fine-param").forEach((x) => x.classList.toggle("ps-off", !use || pose));
+        fq(".mtm-fs-fine-note").classList.toggle("ps-off", !use || !pose);
+    }
+
+    function fineDirty() {
+        return JSON.stringify(readFineLine()) !== JSON.stringify(window.PolarisPose.withFineDefaults(editor.cut.fineLine));
     }
 
     function poseDirty() {
@@ -912,7 +950,7 @@
     }
 
     function fsDirty() {
-        return textDirty() || picksDirty() || paramsDirty() || poseDirty();
+        return textDirty() || picksDirty() || paramsDirty() || poseDirty() || fineDirty();
     }
 
     function updateDirty() {
@@ -976,6 +1014,7 @@
         cut.picks = [...fsPicks];
         cut.pose = fsPose ? JSON.parse(JSON.stringify(fsPose)) : null;
         cut.poseControl = {...fsPoseControl};
+        cut.fineLine = readFineLine();
         changePrompt(cut, posArea().value, negArea().value);
         loadEditorState();
         renderEditor();
@@ -1701,6 +1740,8 @@
 
     // カット案やキューの内容をデフォルト UI に転記して生成し、終わるまで待つ。転記は一方通行で、WebUI の値は読まない
     async function generate(job) {
+        // ポーズがなく「線を細く」を使うときは、真っ黒な絵をポーズと同じ形で渡す
+        const fineLine = !job.pose && job.fineLine;
         const tab = "txt2img";
         const pos = promptArea(tab, false);
         const neg = promptArea(tab, true);
@@ -1719,7 +1760,8 @@
             writeWebuiValue("height", job.height, tab);
         }
         // ポーズを使うときは、ポーズの絵と ControlNet の設定を一緒に渡す（ユニットに入れるのは Python 側）
-        const pose = job.pose && window.PolarisPose ? await window.PolarisPose.jobPayload(job.pose) : null;
+        const pose = fineLine ? await window.PolarisPose.finePayload(fineLine)
+            : job.pose && window.PolarisPose ? await window.PolarisPose.jobPayload(job.pose) : null;
         // 書き込んだ値を Gradio が拾ってから生成する
         await sleep(300);
         await postJob("polaris-studio/job", {project: job.project, cut: job.cut, source: job.source, pose});

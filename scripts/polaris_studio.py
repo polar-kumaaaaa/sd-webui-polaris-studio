@@ -646,6 +646,7 @@ def _sanitize_cut(raw):
         # OpenPose のポーズ（座標は 0〜1）と、生成で ControlNet に入れるときの設定
         "pose": _sanitize_pose(raw.get("pose")),
         "poseControl": _sanitize_pose_control(raw.get("poseControl")),
+        "fineLine": _sanitize_fine_line(raw.get("fineLine")),
         "history": [
             {"at": str(h.get("at", "")), "positive": str(h.get("positive", "")), "negative": str(h.get("negative", ""))}
             for h in _dicts(raw.get("history"))
@@ -670,6 +671,8 @@ def _sanitize_queue(raw):
         "batch": _positive_int(raw.get("batch"), 10),
         # 登録したときのカット案のポーズ（使わないときは None）
         "pose": _sanitize_pose_job(raw.get("pose")),
+        # 登録したときの「線を細く」（使わないときは None）
+        "fineLine": _sanitize_fine_job(raw.get("fineLine")),
         # "regen" は、選んだ画像を元のプロンプトと Seed のまま Steps だけ変えて 1 枚ずつ作り直すキュー
         "kind": "regen" if raw.get("kind") == "regen" else "",
         "images": [_sanitize_regen_image(x) for x in _dicts(raw.get("images"))] if raw.get("kind") == "regen" else [],
@@ -822,6 +825,26 @@ def _sanitize_pose_job(raw):
         return None
     pose = _sanitize_pose(raw.get("pose"))
     return {"pose": pose, "control": _sanitize_pose_control(raw.get("control"))} if pose and pose["people"] else None
+
+
+# 「線を細く」。ポーズを使わない生成で、ポーズの ControlNet に真っ黒な絵を入れる（線が細く、網点が細かくなりやすい）。
+# 最後まで効かせると色むらが出やすいので、終了は 0.7 から始める
+def _sanitize_fine_line(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "use": bool(raw.get("use", False)),
+        "weight": round(_clamp_float(raw.get("weight"), 0, 2, 1.0), 3),
+        "end": round(_clamp_float(raw.get("end"), 0, 1, 0.7), 3),
+    }
+
+
+# キューに持たせる「線を細く」。ユニットとモデルは、登録したときのポーズの設定のもの（モデルが空なら生成のときに選ぶ）
+def _sanitize_fine_job(raw):
+    if not isinstance(raw, dict):
+        return None
+    fine = _sanitize_fine_line(raw)
+    control = _sanitize_pose_control(raw)
+    return {"weight": fine["weight"], "end": fine["end"], "unit": control["unit"], "model": control["model"]}
 
 
 def _dicts(value):

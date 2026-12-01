@@ -134,6 +134,14 @@
         return JSON.parse(JSON.stringify({pose, control}));
     }
 
+    // 「線を細く」を使うカット案なら、生成に渡す設定。ポーズを使うときはポーズを優先する（ポーズの ControlNet だけでも線が細くなりやすい）
+    function fineJob(cut) {
+        const fine = window.PolarisPose.withFineDefaults(cut.fineLine);
+        if (!fine.use || poseJob(cut)) return null;
+        const control = window.PolarisPose.withDefaults(cut.poseControl);
+        return {weight: fine.weight, end: fine.end, unit: control.unit, model: control.model};
+    }
+
     function keyImageOf(p, cut) {
         const list = imagesOf(p, cut);
         return list.find((x) => x.name === cut.keyImage) || list[0] || null;
@@ -1437,7 +1445,7 @@
                 positive: cut.positive, negative: cut.negative,
                 width: cut.width, height: cut.height,
                 steps: cut.steps, batch: 1, seed: cut.seed, subseed: cut.subseed, subseedStrength: cut.subseedStrength,
-                pose: poseJob(cut),
+                pose: poseJob(cut), fineLine: fineJob(cut),
             });
             await loadImages(p);
             if (adoptSize(p, cut)) await saveProjects();
@@ -1563,6 +1571,7 @@
             width: cut.width || 0,
             height: cut.height || 0,
             pose: poseJob(cut),
+            fineLine: fineJob(cut),
             ...readQueueForm(),
             status: "waiting",
             createdAt: new Date().toISOString(),
@@ -1574,7 +1583,7 @@
         await saveProjects();
     }
 
-    const queueValues = (x) => `サイズ ${x.width && x.height ? `${x.width}×${x.height}` : "WebUI のまま"} / Steps ${x.steps} / Batch ${x.batch} / Seed ${x.seed < 0 ? "ランダム" : x.seed} / Var Seed ${x.subseed < 0 ? "ランダム" : x.subseed} / Var ${x.subseedStrength}${x.pose ? " / ポーズ" : ""}`;
+    const queueValues = (x) => `サイズ ${x.width && x.height ? `${x.width}×${x.height}` : "WebUI のまま"} / Steps ${x.steps} / Batch ${x.batch} / Seed ${x.seed < 0 ? "ランダム" : x.seed} / Var Seed ${x.subseed < 0 ? "ランダム" : x.subseed} / Var ${x.subseedStrength}${x.pose ? " / ポーズ" : ""}${x.fineLine ? ` / 線を細く（重み ${x.fineLine.weight}・終了 ${x.fineLine.end}）` : ""}`;
 
     // 登録済みの件数だけを出す。中身の確認・削除・実行はキュー管理で行う
     function renderQueueRows(added = "") {
@@ -2228,8 +2237,8 @@
                 positive: image.positive, negative: image.negative,
                 steps: x.steps, batch: 1, seed: image.seed, subseed: image.subseed, subseedStrength: image.subseedStrength,
                 width: image.width, height: image.height,
-                // 作り直すときは、カット案の今のポーズを使う
-                pose: poseJob(cut),
+                // 作り直すときは、カット案の今のポーズと「線を細く」を使う
+                pose: poseJob(cut), fineLine: fineJob(cut),
             });
             made++;
         }
@@ -2289,7 +2298,7 @@
                         project: p.id, cut: x.cutId, source: x.name,
                         positive: x.positive, negative: x.negative, width: x.width, height: x.height,
                         steps: x.steps, batch: x.batch, seed: x.seed, subseed: x.subseed, subseedStrength: x.subseedStrength,
-                        pose: x.pose || null,
+                        pose: x.pose || null, fineLine: x.fineLine || null,
                     });
                     if (!run.abort) x.status = "done";
                     // サイズを決めずに登録したキューなら、カット案に生成した画像のサイズを覚える
