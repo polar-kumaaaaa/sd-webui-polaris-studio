@@ -262,6 +262,7 @@
     // 持ち主を動かすとフキダシも一緒に動く。セリフは四角だけ（大きさは文字とは別に変えられる）、オノマトペは頂点を足して多角形にできる。
     // 白で塗り、黒い線（太さ stroke、線の真ん中が頂点を通る）で囲む。持ち主のすぐ下に描く（サーバーの書き出しも同じ）
     const BALLOON_STROKES = [2, 4, 6, 8, 12];
+    const BALLOON_STROKE_DEFAULT = 2;   // 新しく付けるフキダシの線の太さ（付けたあとのフキダシはそれぞれの太さのまま）
     const BALLOON_MAX = 20;
     const BALLOON_MIN = 3;
     const ownerCenter = (s) => ({x: s.x + s.w / 2, y: s.y + s.h / 2});
@@ -282,7 +283,7 @@
         const m = (s.type === "text" ? s.size : s.params.size) * 0.6;
         const k = round ? Math.SQRT2 : 1;
         const hw = round1((b.w / 2 + m / 2) * k + m / 2), hh = round1((b.h / 2 + m / 2) * k + m / 2);
-        return {pts: [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]], stroke: 4, ...(round ? {round: true} : {})};
+        return {pts: [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]], stroke: BALLOON_STROKE_DEFAULT, ...(round ? {round: true} : {})};
     }
 
     // 四角と丸を切り替えたとき、同じ外枠の真ん中のまま、中身が収まるように広げ・縮める（四角のままの頂点のときだけ）
