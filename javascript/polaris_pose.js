@@ -270,6 +270,122 @@
         person.face = FACE_TPL.map(([x, y]) => ({x: nose.x + x * f, y: nose.y - 0.05 * f + y * f, v: true}));
     }
 
+    // ---------- 顔の向き（3D） ----------
+    // 顔の 70 点と体の鼻・目・耳を、顔のひな形（FACE_TPL）に奥行きを付けた頭の形として回す。
+    // 座標は顔の半分の幅を 1、x は画面の右、y は下、z は手前。今の点とひな形のずれ（表情）は、回しても保つ
+    const HEAD_C = [0, -0.3, 0];        // 回す中心（頭の真ん中）
+    const HEAD_R = [1, 1.3, 1.05];       // 頭の形（表示する楕円体の半径）
+    const FACE_3D = FACE_TPL.map(([x, y], i) => {
+        const round = (k) => Math.sqrt(Math.max(0, 1 - x * x)) * k;
+        let z;
+        if (i <= 16) z = round(0.75) + 0.05;               // あごの線
+        else if (i <= 26) z = round(0.95);                 // 眉
+        else if (i <= 30) z = 1 + (i - 27) * 0.1;          // 鼻すじ
+        else if (i <= 35) z = 1.1 - Math.abs(x) * 0.6;     // 鼻の下
+        else if (i <= 47) z = round(0.85);                 // 目
+        else if (i <= 67) z = round(0.95) + 0.02;          // 口
+        else z = round(0.85) + 0.03;                       // 瞳
+        return [x, y, z];
+    });
+    // 体の鼻・右目・左目・右耳・左耳（右は画面の左）
+    const HEAD_BODY_3D = {0: [0, 0.05, 1.3], 14: [-0.42, -0.38, 0.8], 15: [0.42, -0.38, 0.8], 16: [-0.98, -0.3, -0.25], 17: [0.98, -0.3, -0.25]};
+    // 向こう側に回ったら隠す点（z がこれより小さくなったら隠す）
+    const HEAD_HIDE_Z = {14: -0.05, 15: -0.05, 16: -0.85, 17: -0.85};
+    const HEAD_YAW_MAX = Math.PI / 2;
+    const HEAD_PITCH_MAX = Math.PI * 7 / 18;
+    const HEAD_ROLL_MAX = Math.PI / 3;
+
+    // 先に上下（x 軸のまわり。正で下を向く）、次に左右（y 軸のまわり。正で画面の右を向く）に回す
+    function rotate3([x, y, z], yaw, pitch) {
+        const cp = Math.cos(pitch);
+        const sp = Math.sin(pitch);
+        const cy = Math.cos(yaw);
+        const sy = Math.sin(yaw);
+        const y1 = y * cp + z * sp;
+        const z1 = -y * sp + z * cp;
+        return [x * cy + z1 * sy, y1, -x * sy + z1 * cy];
+    }
+
+    function unrotate3([x, y, z], yaw, pitch) {
+        const cp = Math.cos(pitch);
+        const sp = Math.sin(pitch);
+        const cy = Math.cos(yaw);
+        const sy = Math.sin(yaw);
+        const x0 = x * cy - z * sy;
+        const z1 = x * sy + z * cy;
+        return [x0, y * cp - z1 * sp, y * sp + z1 * cp];
+    }
+
+    const fromHead = (t) => [t[0] - HEAD_C[0], t[1] - HEAD_C[1], t[2] - HEAD_C[2]];
+
+    // 回す点の一覧 [{p, t, w, body}]。t はひな形の位置、w は向きを見積もるときの重み（隠した点は 0）
+    function headPoints(person) {
+        const face = person.face && person.face.some(visible);
+        const list = [];
+        for (const [i, t] of Object.entries(HEAD_BODY_3D)) {
+            const p = person.body[i];
+            const ear = i === "16" || i === "17";
+            list.push({p, t, w: !p.v ? 0 : face ? (ear ? 0.3 : 0.5) : 1, body: Number(i)});
+        }
+        if (person.face) person.face.forEach((p, i) => list.push({p, t: FACE_3D[i], w: p.v ? 1 : 0}));
+        return list;
+    }
+
+    // ある向きのひな形を、今の点に重ねる（大きさ・傾き・位置）。err は合わなさ（0〜1）
+    function fitAt(list, yaw, pitch) {
+        let W = 0, px = 0, py = 0, qx = 0, qy = 0;
+        const proj = list.map((e) => rotate3(fromHead(e.t), yaw, pitch));
+        list.forEach((e, k) => {
+            if (!e.w) return;
+            W += e.w;
+            px += e.w * proj[k][0];
+            py += e.w * proj[k][1];
+            qx += e.w * e.p.x;
+            qy += e.w * e.p.y;
+        });
+        if (!W) return null;
+        px /= W; py /= W; qx /= W; qy /= W;
+        let a = 0, b = 0, pp = 0, qq = 0;
+        list.forEach((e, k) => {
+            if (!e.w) return;
+            const X = proj[k][0] - px;
+            const Y = proj[k][1] - py;
+            const QX = e.p.x - qx;
+            const QY = e.p.y - qy;
+            a += e.w * (X * QX + Y * QY);
+            b += e.w * (X * QY - Y * QX);
+            pp += e.w * (X * X + Y * Y);
+            qq += e.w * (QX * QX + QY * QY);
+        });
+        if (pp < 1e-9 || qq < 1e-9) return null;
+        const s = Math.hypot(a, b) / pp;
+        const roll = Math.atan2(b, a);
+        const c = Math.cos(roll);
+        const sn = Math.sin(roll);
+        return {err: Math.max(0, 1 - (a * a + b * b) / (pp * qq)), s, roll, tx: qx - s * (c * px - sn * py), ty: qy - s * (sn * px + c * py)};
+    }
+
+    // 今の点から顔の向きを見積もる（粗く探してから、そのまわりを細かく）
+    function fitHead(list) {
+        if (list.filter((e) => e.w).length < 3) return null;
+        let best = null;
+        const search = (y0, y1, p0, p1, step) => {
+            for (let yaw = y0; yaw <= y1 + 1e-9; yaw += step) {
+                for (let pitch = p0; pitch <= p1 + 1e-9; pitch += step) {
+                    const f = fitAt(list, yaw, pitch);
+                    if (f && (!best || f.err < best.err)) best = {...f, yaw, pitch};
+                }
+            }
+        };
+        const deg = Math.PI / 180;
+        search(-HEAD_YAW_MAX, HEAD_YAW_MAX, -60 * deg, 60 * deg, 6 * deg);
+        if (!best) return null;
+        const {yaw, pitch} = best;
+        search(clamp(yaw - 6 * deg, -HEAD_YAW_MAX, HEAD_YAW_MAX), clamp(yaw + 6 * deg, -HEAD_YAW_MAX, HEAD_YAW_MAX),
+            clamp(pitch - 6 * deg, -HEAD_PITCH_MAX, HEAD_PITCH_MAX), clamp(pitch + 6 * deg, -HEAD_PITCH_MAX, HEAD_PITCH_MAX), deg);
+        return best;
+    }
+
     // ---------- 描画（ControlNet と同じ見た目） ----------
 
     function drawPose(ctx, model, {hands = true, face = true} = {}) {
@@ -516,6 +632,13 @@
     let spaceDown = false;
     let busy = false;
     let changed = false;
+    let focusPerson = 0;            // 部位から選ぶ・顔の向きで扱う人
+    let miniSig = null;             // スケルトンを作り直すかを決める印（人の番号と手の有無）
+    let miniHover = null;           // スケルトンで指している点（ポーズの絵に黄色い丸で出す）
+    let headCache = null;           // 最後に見積もった・回した顔の向き {pi, sig, angles}
+    let faceView = null;            // 頭の絵に出している向き {yaw, pitch, roll}
+    let faceDrag = null;            // 頭をドラッグして回しているとき
+    let rollDrag = null;            // 傾きのスライダーを動かしているとき
 
     const q = (sel) => root.querySelector(sel);
     const keyOf = (pi, part, i) => `${pi}:${part}:${i}`;
@@ -569,6 +692,28 @@
                             <button type="button" class="mtm-btn ps-pose-scale-down" title="選んだ点を 5% 小さくします (Alt+ホイール下)">−5%</button>
                             <button type="button" class="mtm-btn ps-pose-scale-up" title="選んだ点を 5% 大きくします (Alt+ホイール上)">＋5%</button>
                         </div>
+                    </section>
+                    <section>
+                        <div class="ps-pose-head">部位から選ぶ</div>
+                        <label class="ps-pose-field ps-pose-person-row ps-off" title="スケルトンと顔の向きで扱う人">人<select class="ps-pose-person"></select></label>
+                        <svg class="ps-pose-mini" viewBox="0 0 262 272"></svg>
+                        <div class="ps-pose-row">
+                            <button type="button" class="mtm-btn ps-pose-mini-part" data-part="body" title="体の 18 点を選びます">体</button>
+                            <button type="button" class="mtm-btn ps-pose-mini-part" data-part="face" title="顔の 70 点を選びます">顔</button>
+                            <button type="button" class="mtm-btn ps-pose-mini-part" data-part="right" title="右手の 21 点を選びます">右手</button>
+                            <button type="button" class="mtm-btn ps-pose-mini-part" data-part="left" title="左手の 21 点を選びます">左手</button>
+                        </div>
+                        <div class="ps-pose-note">点を押すと、ポーズの絵でもその点を選びます（Shift で足す・外す、ダブルクリックでそこから先をまとめて）。重なって見つけにくい点に使います。点に乗せると、ポーズの絵の上に黄色い丸で場所を出します</div>
+                    </section>
+                    <section>
+                        <div class="ps-pose-head">顔の向き</div>
+                        <canvas class="ps-pose-face3d" title="ドラッグで顔の向きを変えます（Shift で 15° ずつ）"></canvas>
+                        <div class="ps-pose-note ps-pose-face3d-info"></div>
+                        <label class="ps-pose-range" title="顔を左右に傾けます（首をかしげる向き）">傾き<input type="range" class="ps-pose-roll" min="-60" max="60" step="1" value="0"><span class="ps-pose-roll-value">0°</span></label>
+                        <div class="ps-pose-row">
+                            <button type="button" class="mtm-btn ps-pose-face-front" title="顔を正面に向けます（傾きも 0° に）">正面に戻す</button>
+                        </div>
+                        <div class="ps-pose-note">頭をドラッグすると、顔の点と鼻・目・耳がまとめてその向きに回ります（左右・上下。Shift で 15° ずつ）。表情（点の並び）はそのままです。大きく横を向くと、向こう側の目や耳は隠します</div>
                     </section>
                     <section>
                         <div class="ps-pose-head">手</div>
@@ -655,6 +800,7 @@
                         <div>点をドラッグ：動かす（選んだ点はまとめて）</div>
                         <div>何もない所をドラッグ：囲んで選ぶ</div>
                         <div>Shift+クリック：選ぶ点を足す・外す</div>
+                        <div>重なった点：右の「部位から選ぶ」で選ぶと、重なっていても選んだ点をつかめます</div>
                         <div>点をダブルクリック：そこから先をまとめて選ぶ（肩なら腕と手、鼻なら目・耳・顔、首なら手のほかの全部。手首なら手全体、顔の点なら顔全体）</div>
                         <div>H：手の反転／Q・E：手を回す</div>
                         <div>ホイール：拡大・縮小</div>
@@ -724,6 +870,37 @@
         q(".ps-pose-scale-down").addEventListener("click", () => scaleSelection(0.95));
         q(".ps-pose-scale-up").addEventListener("click", () => scaleSelection(1 / 0.95));
         q(".ps-pose-unhide").addEventListener("click", () => setVisible(true));
+        const mini = q(".ps-pose-mini");
+        mini.addEventListener("click", miniClick);
+        mini.addEventListener("dblclick", miniDoubleClick);
+        mini.addEventListener("pointermove", miniHoverAt);
+        mini.addEventListener("pointerleave", () => {
+            if (!miniHover) return;
+            miniHover = null;
+            draw();
+        });
+        for (const b of root.querySelectorAll(".ps-pose-mini-part")) {
+            b.addEventListener("click", () => {
+                const pi = focusIndex();
+                if (pi < 0) return;
+                showPart(b.dataset.part);
+                selectPart(pi, b.dataset.part);
+            });
+        }
+        q(".ps-pose-person").addEventListener("change", (e) => {
+            selected = new Set();
+            focusPerson = Number(e.target.value) || 0;
+            updateUi();
+            draw();
+        });
+        const face3d = q(".ps-pose-face3d");
+        face3d.addEventListener("pointerdown", face3dDown);
+        face3d.addEventListener("pointermove", face3dMove);
+        face3d.addEventListener("pointerup", face3dUp);
+        face3d.addEventListener("pointercancel", face3dUp);
+        q(".ps-pose-roll").addEventListener("input", () => rollInput(false));
+        q(".ps-pose-roll").addEventListener("change", () => rollInput(true));
+        q(".ps-pose-face-front").addEventListener("click", faceFront);
         q(".ps-pose-fit").addEventListener("click", () => {
             fit();
             draw();
@@ -877,6 +1054,12 @@
         changed = false;
         drag = null;
         underlay = null;
+        focusPerson = 0;
+        miniSig = null;
+        miniHover = null;
+        headCache = null;
+        faceDrag = null;
+        rollDrag = null;
         q(".ps-pose-show-hands").checked = show.hands;
         q(".ps-pose-show-face").checked = show.face;
         q(".ps-pose-opacity").value = show.underlay;
@@ -1458,6 +1641,18 @@
             ctx.stroke();
             ctx.lineWidth = 1;
         });
+        const pointed = miniHover && pointOf(miniHover);
+        if (pointed) {
+            const s = toScreen(pointed);
+            ctx.strokeStyle = "#ffd54a";
+            ctx.lineWidth = 2;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, 12, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.lineWidth = 1;
+        }
         for (const k of handKnobs()) {
             ctx.strokeStyle = "rgba(255,255,255,0.7)";
             ctx.setLineDash([3, 3]);
@@ -1544,6 +1739,8 @@
         q(".ps-pose-scale-up").disabled = !canScale;
         q(".ps-pose-export").disabled = !model.people.length;
         updateDepthNote();
+        updateMini();
+        updateFace3d();
     }
 
     // ---------- マウス ----------
@@ -1553,14 +1750,14 @@
         return {x: e.clientX - r.left, y: e.clientY - r.top};
     }
 
-    // いちばん近い点。選んでいる点を少しだけ優先する
+    // いちばん近い点。選んでいる点を優先する（重なっているときは、パネルで選んだ点をつかめるように）
     function hitTest(sx, sy) {
         let best = null;
         let bestD = HIT;
         eachPoint((p, pi, part, i) => {
             const s = toScreen(p);
             const k = keyOf(pi, part, i);
-            const d = Math.hypot(s.x - sx, s.y - sy) - (selected.has(k) ? 2 : 0);
+            const d = Math.hypot(s.x - sx, s.y - sy) - (selected.has(k) ? 5 : 0);
             if (d < bestD) {
                 bestD = d;
                 best = k;
@@ -1756,6 +1953,354 @@
         selected = new Set(chainKeys(pi, part, i));
         updateUi();
         draw();
+    }
+
+    // ---------- 部位から選ぶ（右のパネルのスケルトン） ----------
+
+    // 体の点の、パネルの中の位置（viewBox 262×272）。左右の手は下に、指を上に向けて並べる
+    const MINI_BODY = [[131, 40], [131, 62], [101, 66], [91, 106], [85, 144], [161, 66], [171, 106], [177, 144],
+        [116, 132], [112, 182], [110, 228], [146, 132], [150, 182], [152, 228], [119, 30], [143, 30], [106, 36], [156, 36]];
+    const MINI_HAND = {right: {x: 32, y: 250, m: -1, label: "右手"}, left: {x: 230, y: 250, m: 1, label: "左手"}};
+    const miniHandPos = (side, i) => {
+        const [u, w] = HAND_TPL[i];
+        const h = MINI_HAND[side];
+        return [h.x + h.m * w * 92, h.y - u * 92];
+    };
+
+    // 選ぶ・回す相手の人。点を選んでいればその人
+    function focusIndex() {
+        if (!model || !model.people.length) return -1;
+        const people = selectedPeople();
+        if (people.length) focusPerson = people[0];
+        if (!(focusPerson >= 0 && focusPerson < model.people.length)) focusPerson = 0;
+        return focusPerson;
+    }
+
+    function buildMini(pi) {
+        const person = model.people[pi];
+        const line = (a, b, color, width) => `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`;
+        const dot = (part, i, [x, y], r, color) => `<circle data-k="${part}:${i}" cx="${x}" cy="${y}" r="${r}" fill="${color}"><title>${pointName(part, i)}</title></circle>`;
+        let html = "";
+        LIMBS.forEach(([a, b], i) => (html += line(MINI_BODY[a - 1], MINI_BODY[b - 1], rgb(COLORS[i], 0.6), 4)));
+        for (const side of ["right", "left"]) {
+            const h = MINI_HAND[side];
+            html += `<text x="${h.x + h.m * -8}" y="268" text-anchor="middle">${h.label}</text>`;
+            if (!person[side]) {
+                html += `<text x="${h.x + h.m * -8}" y="${h.y - 40}" text-anchor="middle" class="ps-pose-mini-none">なし</text>`;
+                continue;
+            }
+            HAND_EDGES.forEach(([a, b], i) => (html += line(miniHandPos(side, a), miniHandPos(side, b), rgb(hueColor(i / HAND_EDGES.length)), 2)));
+            for (let i = 0; i < 21; i++) html += dot(side, i, miniHandPos(side, i), 3.5, "rgb(60,110,255)");
+        }
+        MINI_BODY.forEach((pos, i) => (html += dot("body", i, pos, 5, rgb(COLORS[i]))));
+        q(".ps-pose-mini").innerHTML = html;
+    }
+
+    function updateMini() {
+        const pi = focusIndex();
+        const svg = q(".ps-pose-mini");
+        const person = pi >= 0 ? model.people[pi] : null;
+        // 人の選び先（2 人以上のとき）
+        const row = q(".ps-pose-person-row");
+        row.classList.toggle("ps-off", model.people.length < 2);
+        const sel = q(".ps-pose-person");
+        if (sel.options.length !== model.people.length) {
+            sel.innerHTML = model.people.map((_, i) => `<option value="${i}">${i + 1} 人目</option>`).join("");
+        }
+        if (pi >= 0) sel.value = String(pi);
+        const sig = person ? `${pi}:${!!person.left}:${!!person.right}` : "";
+        if (sig !== miniSig) {
+            miniSig = sig;
+            if (person) buildMini(pi);
+            else svg.innerHTML = `<text x="131" y="136" text-anchor="middle" class="ps-pose-mini-none">人がいません</text>`;
+        }
+        svg.classList.toggle("ps-pose-mini-off", !person);
+        for (const c of svg.querySelectorAll("[data-k]")) {
+            const [part, i] = c.dataset.k.split(":");
+            const p = person && person[part] && person[part][Number(i)];
+            c.classList.toggle("ps-sel", selected.has(keyOf(pi, part, Number(i))));
+            c.classList.toggle("ps-hidden", !!p && !p.v);
+        }
+        for (const b of root.querySelectorAll(".ps-pose-mini-part")) b.disabled = !person || !person[b.dataset.part];
+    }
+
+    // パネルで選んだ点がポーズの絵で隠れているとき（手・顔を表示していない）は、表示する
+    function showPart(part) {
+        if ((part === "left" || part === "right") && !show.hands) {
+            show.hands = true;
+            q(".ps-pose-show-hands").checked = true;
+            saveView();
+        } else if (part === "face" && !show.face) {
+            show.face = true;
+            q(".ps-pose-show-face").checked = true;
+            saveView();
+        }
+    }
+
+    function miniKey(e) {
+        const el = e.target.closest("[data-k]");
+        const pi = focusIndex();
+        if (!el || pi < 0) return null;
+        const [part, i] = el.dataset.k.split(":");
+        return {pi, part, i: Number(i), k: keyOf(pi, part, Number(i))};
+    }
+
+    function miniClick(e) {
+        const hit = miniKey(e);
+        if (!hit) return;
+        showPart(hit.part);
+        if (e.shiftKey || e.ctrlKey || e.metaKey) {
+            if (selected.has(hit.k)) selected.delete(hit.k);
+            else selected.add(hit.k);
+        } else {
+            selected = new Set([hit.k]);
+        }
+        updateUi();
+        draw();
+    }
+
+    function miniDoubleClick(e) {
+        const hit = miniKey(e);
+        if (!hit) return;
+        selected = new Set(chainKeys(hit.pi, hit.part, hit.i));
+        updateUi();
+        draw();
+    }
+
+    function miniHoverAt(e) {
+        const hit = miniKey(e);
+        const k = hit ? hit.k : null;
+        if (k === miniHover) return;
+        miniHover = k;
+        draw();
+    }
+
+    // ---------- 顔の向き（右のパネルの頭） ----------
+
+    const headSig = (list) => JSON.stringify(list.map((e) => [e.p.x, e.p.y, e.p.v]));
+
+    // 今の顔の向き {yaw, pitch, roll}。最後に回したあと点が変わっていなければ、そのときの角度
+    function currentHead(pi) {
+        if (pi < 0) return null;
+        const list = headPoints(model.people[pi]);
+        if (headCache && headCache.pi === pi && headCache.sig === headSig(list)) return headCache.angles;
+        const f = fitHead(list);
+        if (!f) return null;
+        const angles = {yaw: f.yaw, pitch: f.pitch, roll: f.roll};
+        headCache = {pi, sig: headSig(list), angles};
+        return angles;
+    }
+
+    // 回し始め：今の向きで重ねて、点ごとにひな形からのずれを頭の向きに合わせて持つ
+    function prepareHead(pi) {
+        const angles = currentHead(pi);
+        if (!angles) return null;
+        const list = headPoints(model.people[pi]);
+        const f = fitAt(list, angles.yaw, angles.pitch);
+        if (!f) return null;
+        const c = Math.cos(-f.roll);
+        const sn = Math.sin(-f.roll);
+        const pts = list.map((e) => {
+            const u = rotate3(fromHead(e.t), angles.yaw, angles.pitch);
+            const dx = (e.p.x - f.tx) / f.s;
+            const dy = (e.p.y - f.ty) / f.s;
+            const rx = c * dx - sn * dy;
+            const ry = sn * dx + c * dy;
+            const hideZ = HEAD_HIDE_Z[e.body];
+            // 隠すかどうかを向きで変えるのは、今の見え方が向きに合っている点だけ（手で隠した・見せた点はそのまま）
+            const auto = hideZ !== undefined && e.p.v === (u[2] > hideZ);
+            return {p: e.p, t: e.t, base: unrotate3([rx, ry, u[2]], angles.yaw, angles.pitch), hideZ: auto ? hideZ : undefined};
+        });
+        return {pi, pts, s: f.s, tx: f.tx, ty: f.ty, rollFit: f.roll, yaw: angles.yaw, pitch: angles.pitch, roll: angles.roll};
+    }
+
+    function applyHead(h, yaw, pitch, roll) {
+        const r = h.rollFit + (roll - h.roll);
+        const c = Math.cos(r);
+        const sn = Math.sin(r);
+        for (const e of h.pts) {
+            const [x, y] = rotate3(e.base, yaw, pitch);
+            e.p.x = h.tx + h.s * (c * x - sn * y);
+            e.p.y = h.ty + h.s * (sn * x + c * y);
+            if (e.hideZ !== undefined) e.p.v = rotate3(fromHead(e.t), yaw, pitch)[2] > e.hideZ;
+        }
+        faceView = {yaw, pitch, roll};
+        changed = true;
+    }
+
+    function finishHead(h) {
+        headCache = {pi: h.pi, sig: headSig(headPoints(model.people[h.pi])), angles: {...faceView}};
+        updateUi();
+        draw();
+    }
+
+    function headText(a) {
+        const deg = (v) => Math.round(v * 180 / Math.PI);
+        const dir = (v, pos, neg) => (deg(v) === 0 ? "0°" : `${deg(v) > 0 ? pos : neg} ${Math.abs(deg(v))}°`);
+        return `左右 ${dir(a.yaw, "右へ", "左へ")}・上下 ${dir(a.pitch, "下へ", "上へ")}・傾き ${deg(a.roll)}°`;
+    }
+
+    function updateFace3d() {
+        if (faceDrag || rollDrag) return;
+        const pi = focusIndex();
+        faceView = currentHead(pi);
+        const off = !faceView;
+        q(".ps-pose-roll").disabled = off;
+        q(".ps-pose-face-front").disabled = off;
+        const roll = off ? 0 : Math.round(faceView.roll * 180 / Math.PI);
+        q(".ps-pose-roll").value = roll;
+        q(".ps-pose-roll-value").textContent = `${roll}°`;
+        q(".ps-pose-face3d-info").textContent = off
+            ? pi < 0 ? "人がいません" : "顔の点か、鼻・目・耳が 3 点以上見えていると回せます"
+            : `${model.people.length > 1 ? `${pi + 1} 人目・` : ""}${headText(faceView)}`;
+        drawFace3d();
+    }
+
+    // 頭の絵（楕円体の線と、目・鼻・口）。手前は濃く、向こう側は薄く描く
+    function drawFace3d() {
+        const cv = q(".ps-pose-face3d");
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.max(1, cv.clientWidth);
+        const h = Math.max(1, cv.clientHeight);
+        if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+            cv.width = Math.round(w * dpr);
+            cv.height = Math.round(h * dpr);
+        }
+        const ctx = cv.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        const a = faceView || {yaw: 0, pitch: 0, roll: 0};
+        const S = h / 3.1;
+        const cx = w / 2;
+        const cy = h / 2;
+        const c = Math.cos(a.roll);
+        const sn = Math.sin(a.roll);
+        const proj = (v) => {
+            const [x, y, z] = rotate3(v, a.yaw, a.pitch);
+            return {x: cx + S * (c * x - sn * y), y: cy + S * (sn * x + c * y), z};
+        };
+        const alpha = faceView ? 1 : 0.35;
+        const stroke = (pts, front, back, width, close) => {
+            for (let i = 0; i < pts.length - (close ? 0 : 1); i++) {
+                const p = pts[i];
+                const q2 = pts[(i + 1) % pts.length];
+                ctx.strokeStyle = (p.z + q2.z) / 2 >= 0 ? front : back;
+                ctx.lineWidth = width;
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y);
+                ctx.lineTo(q2.x, q2.y);
+                ctx.stroke();
+            }
+        };
+        ctx.globalAlpha = alpha;
+        ctx.lineCap = "round";
+        const ell = (lat, lon) => [HEAD_R[0] * Math.cos(lat) * Math.sin(lon), HEAD_R[1] * Math.sin(lat), HEAD_R[2] * Math.cos(lat) * Math.cos(lon)];
+        const rad = Math.PI / 180;
+        for (let lat = -60; lat <= 60; lat += 30) {
+            const pts = [];
+            for (let lon = 0; lon < 360; lon += 10) pts.push(proj(ell(lat * rad, lon * rad)));
+            stroke(pts, "rgba(255,255,255,0.32)", "rgba(255,255,255,0.08)", 1, true);
+        }
+        for (let lon = 0; lon < 360; lon += 30) {
+            const pts = [];
+            for (let lat = -90; lat <= 90; lat += 10) pts.push(proj(ell(lat * rad, lon * rad)));
+            stroke(pts, lon === 0 ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.32)", "rgba(255,255,255,0.08)", 1, false);
+        }
+        const face = FACE_3D.map((t) => proj(fromHead(t)));
+        const part = (i0, i1, close) => stroke(face.slice(i0, i1 + 1), "#7cc4ff", "rgba(124,196,255,0.2)", 2, close);
+        part(0, 16, false);
+        part(17, 21, false);
+        part(22, 26, false);
+        part(27, 30, false);
+        part(31, 35, false);
+        part(36, 41, true);
+        part(42, 47, true);
+        part(48, 59, true);
+        part(60, 67, true);
+        // 鼻の先から前に向けた線（向きが分かりやすいように）
+        stroke([proj(fromHead([0, 0, 1.3])), proj(fromHead([0, 0, 1.9]))], "#ffd54a", "rgba(255,213,74,0.3)", 2, false);
+        for (const i of [16, 17]) {
+            const p = proj(fromHead(HEAD_BODY_3D[i]));
+            ctx.fillStyle = p.z >= -0.3 ? rgb(COLORS[i]) : rgb(COLORS[i], 0.3);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    function face3dDown(e) {
+        if (e.button !== 0) return;
+        root.focus();
+        const pi = focusIndex();
+        const h = pi >= 0 ? prepareHead(pi) : null;
+        if (!h) {
+            status("顔の点か、鼻・目・耳が 3 点以上見えている人を選んでください");
+            return;
+        }
+        q(".ps-pose-face3d").setPointerCapture(e.pointerId);
+        faceDrag = {h, sx: e.clientX, sy: e.clientY, moved: false};
+    }
+
+    function face3dMove(e) {
+        if (!faceDrag) return;
+        const {h} = faceDrag;
+        const dx = e.clientX - faceDrag.sx;
+        const dy = e.clientY - faceDrag.sy;
+        if (!faceDrag.moved) {
+            if (Math.hypot(dx, dy) < 2) return;
+            pushUndo();
+            faceDrag.moved = true;
+        }
+        const step = Math.PI / 12;
+        const snap = (v) => (e.shiftKey ? Math.round(v / step) * step : v);
+        const yaw = clamp(snap(h.yaw + dx * 0.01), -HEAD_YAW_MAX, HEAD_YAW_MAX);
+        const pitch = clamp(snap(h.pitch + dy * 0.01), -HEAD_PITCH_MAX, HEAD_PITCH_MAX);
+        applyHead(h, yaw, pitch, h.roll);
+        q(".ps-pose-face3d-info").textContent = headText(faceView);
+        drawFace3d();
+        draw();
+    }
+
+    function face3dUp(e) {
+        if (!faceDrag) return;
+        const {h, moved} = faceDrag;
+        faceDrag = null;
+        try {
+            q(".ps-pose-face3d").releasePointerCapture(e.pointerId);
+        } catch (err) { /* 離していれば何もしない */ }
+        if (moved) finishHead(h);
+    }
+
+    function rollInput(final) {
+        if (!rollDrag) {
+            const pi = focusIndex();
+            const h = pi >= 0 ? prepareHead(pi) : null;
+            if (!h) return;
+            pushUndo();
+            rollDrag = h;
+        }
+        const h = rollDrag;
+        const roll = clamp(Number(q(".ps-pose-roll").value) * Math.PI / 180, -HEAD_ROLL_MAX, HEAD_ROLL_MAX);
+        applyHead(h, h.yaw, h.pitch, roll);
+        q(".ps-pose-roll-value").textContent = `${Math.round(roll * 180 / Math.PI)}°`;
+        q(".ps-pose-face3d-info").textContent = headText(faceView);
+        drawFace3d();
+        draw();
+        if (final) {
+            rollDrag = null;
+            finishHead(h);
+        }
+    }
+
+    function faceFront() {
+        const pi = focusIndex();
+        const h = pi >= 0 ? prepareHead(pi) : null;
+        if (!h) return;
+        pushUndo();
+        applyHead(h, 0, 0, 0);
+        finishHead(h);
+        status("顔を正面に向けました");
     }
 
     // ---------- 選んだ点の大きさ ----------

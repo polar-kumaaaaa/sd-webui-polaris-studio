@@ -3854,6 +3854,71 @@ body.mtm-fs-open {
     margin: 2px 0 0 0;
 }
 
+/* 部位から選ぶ（スケルトン）と顔の向き（頭）。点の色が見えるように暗い地にする */
+.ps-pose-mini,
+.ps-pose-face3d {
+    display: block;
+    width: 100%;
+    border-radius: 8px;
+    background: #1b1b1b;
+}
+
+.ps-pose-mini {
+    height: auto;
+    user-select: none;
+}
+
+.ps-pose-mini text {
+    fill: #aaa;
+    font-size: 11px;
+}
+
+.ps-pose-mini .ps-pose-mini-none {
+    fill: #777;
+}
+
+.ps-pose-mini circle {
+    cursor: pointer;
+    stroke: transparent;
+    stroke-width: 2;
+}
+
+.ps-pose-mini circle:hover {
+    stroke: #ffd54a;
+}
+
+.ps-pose-mini circle.ps-hidden {
+    fill-opacity: 0.2;
+    stroke: #bbb;
+    stroke-dasharray: 2 2;
+}
+
+.ps-pose-mini circle.ps-sel {
+    stroke: #fff;
+    stroke-width: 2.5;
+    stroke-dasharray: none;
+}
+
+.ps-pose-mini.ps-pose-mini-off {
+    opacity: 0.5;
+}
+
+.ps-pose-face3d {
+    height: 150px;
+    cursor: grab;
+    touch-action: none;
+}
+
+.ps-pose-face3d:active {
+    cursor: grabbing;
+}
+
+.ps-pose-side .ps-pose-row > .ps-pose-mini-part {
+    flex: 1;
+    padding-left: 4px;
+    padding-right: 4px;
+}
+
 /* 深度に使う画像がないときや、深度のモデルがないときの注意 */
 .ps-pose-note.ps-pose-warn {
     color: #d97706;
